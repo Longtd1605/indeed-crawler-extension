@@ -3,7 +3,7 @@
 let isCrawling = false;
 let currentPage = 1;
 let allJobs = [];
-let maxPages = 5; // crawl tối đa 5 trang
+let maxPages = 1; // crawl tối đa 5 trang
 let hasExported = false;
 
 function wait(ms) {
@@ -146,29 +146,45 @@ async function crawlPage() {
         const match = titleLink.href.match(/jk=([^&]+)/);
         if (match) jobKey = match[1];
       }
+      
+      if (!jobKey) {
+        log('Bỏ qua card không có jobKey hợp lệ.');
+        continue;
+      }
+
+      const jobTitle = titleLink?.innerText?.trim() || "N/A";
+      const jobCompany = (
+        card.querySelector(".companyName") ||
+        card.querySelector("[data-testid='company-name']") ||
+        card.querySelector("span.companyName")
+      )?.innerText?.trim() || "N/A";
+      const jobLocation = (
+        card.querySelector(".companyLocation") ||
+        card.querySelector("[data-testid='text-location']")
+      )?.innerText?.trim() || "N/A";
+
+      const fingerprint = (jobCompany + jobTitle + jobLocation).toLowerCase().replace(/\s/g, '');
+
+      if (allJobs.some(job => job.fingerprint === fingerprint)) {
+        log(`Bỏ qua job trùng lặp nội dung (fingerprint): ${jobTitle}`);
+        continue;
+      }
 
       let salary =
         card.querySelector(".salary-snippet")?.innerText?.trim() ||
         card.querySelector("span[data-testid='salary-snippet']")?.innerText?.trim() ||
         "N/A";
 
-      if (salary === "N/A" && jobKey) {
+      if (salary === "N/A") { 
         salary = await fetchJobDetail(jobKey);
       }      
 
       const job = {
-        title: titleLink?.innerText?.trim() || "N/A",
-        company: (
-          card.querySelector(".companyName") ||
-          card.querySelector("[data-testid='company-name']") ||
-          card.querySelector("span.companyName")
-        )?.innerText?.trim() || "N/A",
-
-        location: (
-          card.querySelector(".companyLocation") ||
-          card.querySelector("[data-testid='text-location']")
-        )?.innerText?.trim() || "N/A",
-
+        key: jobKey,
+        fingerprint: fingerprint,
+        title: jobTitle,
+        company: jobCompany,
+        location: jobLocation,
         salary,
         link: titleLink ? titleLink.href : "N/A",
         page: currentPage
@@ -218,18 +234,26 @@ async function crawlPage() {
 async function fetchJobDetail(jobKey) {
   try {
     const url = `https://www.indeed.com/m/basecamp/viewjob?viewtype=embedded&jk=${jobKey}`;
-    const res = await fetch(url, { credentials: "include" });
+    const res = await fetch(url);
     const html = await res.text();
+    const doc = new DOMParser().parseFromString(html, "text/html");
 
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(html, "text/html");
+    // Danh sách các selectors có thể chứa thông tin lương
+    const salarySelectors = [
+      "#salaryInfoAndJobType span",
+      "[data-testid='detailSalary']",
+      "div.salary-snippet-container",
+      // Thêm các selectors khác bạn tìm thấy ở đây
+    ];
 
-    const salary =
-      doc.querySelector("#salaryInfoAndJobType span")?.innerText?.trim() ||
-      doc.querySelector("[data-testid='detailSalary']")?.innerText?.trim() ||
-      "N/A";
+    for (const selector of salarySelectors) {
+      const element = doc.querySelector(selector);
+      if (element && element.innerText.trim()) {
+        return element.innerText.trim(); // Trả về kết quả đầu tiên tìm thấy
+      }
+    }
 
-    return salary;
+    return "N/A"; // Trả về N/A nếu không tìm thấy ở bất kỳ selector nào
   } catch (err) {
     console.warn("Không lấy được detail cho jobKey:", jobKey, err);
     return "N/A";
